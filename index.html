@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Офлайн-Шпаргалка</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; background: #121212; color: #f0f0f0; margin: 0; padding: 12px; display: flex; flex-direction: column; height: 100dvh; }
+    h2 { margin: 0 0 8px 0; font-size: 18px; color: #4ade80; }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; flex-shrink: 0; }
+    .tab { background: #262626; border: 1px solid #333; color: #ccc; padding: 7px 11px; border-radius: 8px; white-space: nowrap; font-size: 14px; }
+    .tab.active { background: #4ade80; color: #000; font-weight: bold; }
+    #status { font-size: 12px; color: #fbbf24; margin-bottom: 8px; background: #1e1e1e; padding: 8px; border-radius: 6px; flex-shrink: 0; }
+    .file-btn { display: block; width: 100%; padding: 10px; background: #3b82f6; color: white; text-align: center; border-radius: 8px; margin-bottom: 8px; font-weight: bold; font-size: 14px; cursor: pointer; }
+    #chat { flex: 1; overflow-y: auto; background: #1a1a1a; padding: 10px; border-radius: 10px; border: 1px solid #333; margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; }
+    .msg { padding: 9px 12px; border-radius: 8px; max-width: 85%; line-height: 1.4; white-space: pre-wrap; font-size: 14px; }
+    .user { background: #2563eb; align-self: flex-end; }
+    .bot { background: #2d2d2d; align-self: flex-start; border: 1px solid #404040; }
+    .input-box { display: flex; gap: 6px; flex-shrink: 0; }
+    input[type="text"] { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #1e1e1e; color: #fff; font-size: 15px; }
+    button#send { background: #4ade80; color: #000; border: none; padding: 0 16px; border-radius: 8px; font-weight: bold; font-size: 16px; }
+  </style>
+</head>
+<body>
+
+  <h2>Офлайн-Шпаргалка ИИ</h2>
+  
+  <div class="tabs">
+    <div class="tab active" data-subj="Универсальный">Общий</div>
+    <div class="tab" data-subj="Алгебра и Геометрия">Алгебра/Геометрия</div>
+    <div class="tab" data-subj="Физика и Химия">Физика/Химия</div>
+    <div class="tab" data-subj="Русский язык">Русский</div>
+    <div class="tab" data-subj="История, Биология, География">История/Био/Гео</div>
+    <div class="tab" data-subj="Информатика">Информатика</div>
+  </div>
+
+  <div id="status">1. Нажми синюю кнопку. 2. Выбери файл модели (.gguf) из Download:</div>
+  <label class="file-btn">
+    📂 Выбрать файл модели (.gguf) из памяти
+    <input type="file" id="modelFile" accept=".gguf" style="display:none">
+  </label>
+
+  <div id="chat"></div>
+
+  <div class="input-box">
+    <input type="text" id="prompt" placeholder="Введи вопрос или пример...">
+    <button id="send">➔</button>
+  </div>
+
+  <script type="module">
+    import { Wllama } from './wllama/index.js';
+
+    const status = document.getElementById('status');
+    const chat = document.getElementById('chat');
+    let currentSubject = 'Универсальный';
+
+    const wllama = new Wllama({
+      'single-thread/wllama.wasm': './wllama/single-thread/wllama.wasm',
+      'multi-thread/wllama.wasm': './wllama/multi-thread/wllama.wasm',
+    });
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.onclick = () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        currentSubject = tab.dataset.subj;
+      };
+    });
+
+    function addMsg(text, cls) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + cls;
+      div.textContent = text;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return div;
+    }
+
+    function calcMath(expr) {
+      try {
+        const clean = expr.replace(/,/g, '.').replace(/\^/g, '**').replace(/√\(([^)]+)\)/g, 'Math.sqrt($1)');
+        if (/^[0-9+\-*/().\sMathsqrt]+$/.test(clean)) {
+          return Function('"use strict";return (' + clean + ')')();
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    document.getElementById('modelFile').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      status.textContent = `⏳ Загружаю ${file.name} в память...`;
+      try {
+        await wllama.loadModel([file], { n_ctx: 2048 });
+        status.textContent = '✅ Модель загружена! Работает без интернета.';
+      } catch (err) {
+        status.textContent = '❌ Ошибка файла: ' + err.message;
+      }
+    };
+
+    document.getElementById('send').onclick = async () => {
+      const input = document.getElementById('prompt');
+      const q = input.value.trim();
+      if (!q) return;
+      input.value = '';
+      addMsg(q, 'user');
+
+      const mathRes = calcMath(q);
+      if (mathRes !== null && !isNaN(mathRes)) {
+        addMsg(`🧮 Ответ: ${mathRes}`, 'bot');
+        return;
+      }
+
+      if (!wllama.isModelLoaded()) {
+        addMsg('⚠️ Сначала выбери скачанный файл .gguf синей кнопкой сверху.', 'bot');
+        return;
+      }
+
+      const botMsg = addMsg('Думаю...', 'bot');
+      const promptText = `<|im_start|>system\nТы краткий школьный помощник по предмету: ${currentSubject}. Отвечай четко на русском.<|im_end|>\n<|im_start|>user\n${q}<|im_end|>\n<|im_start|>assistant\n`;
+
+      const result = await wllama.createCompletion(promptText, {
+        nPredict: 250,
+        sampling: { temp: 0.3 }
+      });
+
+      botMsg.textContent = result.trim();
+    };
+  </script>
+</body>
+</html>
