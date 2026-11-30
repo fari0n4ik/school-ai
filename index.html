@@ -54,6 +54,7 @@
     const status = document.getElementById('status');
     const chat = document.getElementById('chat');
     let currentSubject = 'Универсальный';
+    let isBusy = false;
 
     const wllama = new Wllama({
       'single-thread/wllama.wasm': './wllama/single-thread/wllama.wasm',
@@ -90,16 +91,17 @@
     document.getElementById('modelFile').onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      status.textContent = `⏳ Загружаю ${file.name} в память...`;
+      status.textContent = `⏳ Загружаю ${file.name}...`;
       try {
-        await wllama.loadModel([file], { n_ctx: 2048 });
-        status.textContent = '✅ Модель загружена! Работает без интернета.';
+        await wllama.loadModel([file], { n_ctx: 512, n_threads: 4 });
+        status.textContent = '✅ Модель готова! Отвечает быстро и без сети.';
       } catch (err) {
         status.textContent = '❌ Ошибка файла: ' + err.message;
       }
     };
 
     document.getElementById('send').onclick = async () => {
+      if (isBusy) return;
       const input = document.getElementById('prompt');
       const q = input.value.trim();
       if (!q) return;
@@ -117,15 +119,25 @@
         return;
       }
 
-      const botMsg = addMsg('Думаю...', 'bot');
-      const promptText = `<|im_start|>system\nТы краткий школьный помощник по предмету: ${currentSubject}. Отвечай четко на русском.<|im_end|>\n<|im_start|>user\n${q}<|im_end|>\n<|im_start|>assistant\n`;
+      isBusy = true;
+      const botMsg = addMsg('⏳...', 'bot');
+      const promptText = `<|im_start|>system\nОтвечай максимально кратко и точно по предмету ${currentSubject} на русском языке.<|im_end|>\n<|im_start|>user\n${q}<|im_end|>\n<|im_start|>assistant\n`;
 
-      const result = await wllama.createCompletion(promptText, {
-        nPredict: 250,
-        sampling: { temp: 0.3 }
-      });
-
-      botMsg.textContent = result.trim();
+      try {
+        let fullText = '';
+        await wllama.createCompletion(promptText, {
+          nPredict: 120,
+          sampling: { temp: 0.2 },
+          onNewToken: (token, piece, currentText) => {
+            fullText = currentText;
+            botMsg.textContent = fullText.trim();
+            chat.scrollTop = chat.scrollHeight;
+          }
+        });
+      } catch (err) {
+        botMsg.textContent = '❌ Ошибка: ' + err.message;
+      }
+      isBusy = false;
     };
   </script>
 </body>
