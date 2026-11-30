@@ -44,7 +44,7 @@
   <div id="chat"></div>
 
   <div class="input-box">
-    <input type="text" id="prompt" placeholder="Введи вопрос или пример...">
+    <input type="text" id="prompt" placeholder="Введи вопрос или пример (3/4 + 5/6)...">
     <button id="send">➔</button>
   </div>
 
@@ -78,7 +78,29 @@
       return div;
     }
 
+    // Мгновенный решатель обыкновенных дробей и примеров (без ожидания ИИ)
+    function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
+    function solveFraction(expr) {
+      const m = expr.match(/(\d+)\s*\/\s*(\d+)\s*([+\-*/])\s*(\d+)\s*\/\s*(\d+)/);
+      if (!m) return null;
+      let a = +m, b = +m, op = m, c = +m, d = +m;
+      let num, den;
+      if (op === '+') { num = a * d + c * b; den = b * d; }
+      if (op === '-') { num = a * d - c * b; den = b * d; }
+      if (op === '*') { num = a * c; den = b * d; }
+      if (op === '/') { num = a * d; den = b * c; }
+      const g = Math.abs(gcd(num, den));
+      num /= g; den /= g;
+      const whole = Math.trunc(num / den);
+      const rem = Math.abs(num % den);
+      let res = `${num}/${den}`;
+      if (whole !== 0 && rem !== 0) res += ` (или ${whole} целых ${rem}/${den})`;
+      return res;
+    }
+
     function calcMath(expr) {
+      const frac = solveFraction(expr);
+      if (frac) return frac;
       try {
         const clean = expr.replace(/,/g, '.').replace(/\^/g, '**').replace(/√\(([^)]+)\)/g, 'Math.sqrt($1)');
         if (/^[0-9+\-*/().\sMathsqrt]+$/.test(clean)) {
@@ -89,12 +111,13 @@
     }
 
     document.getElementById('modelFile').onchange = async (e) => {
-      const file = e.target.files[0];
+      const file = e.target.files;
       if (!file) return;
       status.textContent = `⏳ Загружаю ${file.name}...`;
       try {
-        await wllama.loadModel([file], { n_ctx: 512, n_threads: 4 });
-        status.textContent = '✅ Модель готова! Отвечает быстро и без сети.';
+        // Строго 1 поток (n_threads: 1), чтобы WebView не вис на SharedArrayBuffer!
+        await wllama.loadModel([file], { n_ctx: 512, n_threads: 1 });
+        status.textContent = '✅ Модель готова! Работает в 1-поточном режиме.';
       } catch (err) {
         status.textContent = '❌ Ошибка файла: ' + err.message;
       }
@@ -109,8 +132,8 @@
       addMsg(q, 'user');
 
       const mathRes = calcMath(q);
-      if (mathRes !== null && !isNaN(mathRes)) {
-        addMsg(`🧮 Ответ: ${mathRes}`, 'bot');
+      if (mathRes !== null && !Number.isNaN(mathRes)) {
+        addMsg(`🧮 Точный ответ: ${mathRes}`, 'bot');
         return;
       }
 
@@ -120,17 +143,15 @@
       }
 
       isBusy = true;
-      const botMsg = addMsg('⏳...', 'bot');
-      const promptText = `<|im_start|>system\nОтвечай максимально кратко и точно по предмету ${currentSubject} на русском языке.<|im_end|>\n<|im_start|>user\n${q}<|im_end|>\n<|im_start|>assistant\n`;
+      const botMsg = addMsg('⏳ Генерирую...', 'bot');
+      const promptText = `<|im_start|>system\nОтвечай кратко по предмету ${currentSubject} на русском языке.<|im_end|>\n<|im_start|>user\n${q}<|im_end|>\n<|im_start|>assistant\n`;
 
       try {
-        let fullText = '';
         await wllama.createCompletion(promptText, {
-          nPredict: 120,
+          nPredict: 100,
           sampling: { temp: 0.2 },
           onNewToken: (token, piece, currentText) => {
-            fullText = currentText;
-            botMsg.textContent = fullText.trim();
+            botMsg.textContent = currentText.trim();
             chat.scrollTop = chat.scrollHeight;
           }
         });
