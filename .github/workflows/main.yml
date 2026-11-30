@@ -16,19 +16,18 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Prepare Web App & Download Wllama locally
+      - name: Prepare Web App & Wllama
         run: |
           mkdir -p www/wllama/single-thread www/wllama/multi-thread
           cp index.html www/
           npm install @wllama/wllama@2.1.2
           cp -r node_modules/@wllama/wllama/esm/* www/wllama/
-          cp node_modules/@wllama/wllama/src/single-thread/wllama.wasm www/wllama/single-thread/
-          cp node_modules/@wllama/wllama/src/multi-thread/wllama.wasm www/wllama/multi-thread/
+          find node_modules/@wllama/wllama -name "wllama.wasm" | grep "single" | xargs -I {} cp {} www/wllama/single-thread/wllama.wasm
+          find node_modules/@wllama/wllama -name "wllama.wasm" | grep "multi" | xargs -I {} cp {} www/wllama/multi-thread/wllama.wasm
 
-      - name: Init Capacitor & Build Android APK
+      - name: Build Android APK
         run: |
-          npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap init "SchoolAI" "com.school.offlineai" --web-dir=www
           npx cap add android
           npx cap sync android
