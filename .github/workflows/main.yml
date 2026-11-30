@@ -1,144 +1,40 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Офлайн-Шпаргалка</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { font-family: system-ui, sans-serif; background: #121212; color: #f0f0f0; margin: 0; padding: 12px; display: flex; flex-direction: column; height: 100dvh; }
-    h2 { margin: 0 0 8px 0; font-size: 18px; color: #4ade80; }
-    .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; flex-shrink: 0; }
-    .tab { background: #262626; border: 1px solid #333; color: #ccc; padding: 7px 11px; border-radius: 8px; white-space: nowrap; font-size: 14px; }
-    .tab.active { background: #4ade80; color: #000; font-weight: bold; }
-    #status { font-size: 12px; color: #fbbf24; margin-bottom: 8px; background: #1e1e1e; padding: 8px; border-radius: 6px; flex-shrink: 0; }
-    .file-btn { display: block; width: 100%; padding: 10px; background: #3b82f6; color: white; text-align: center; border-radius: 8px; margin-bottom: 8px; font-weight: bold; font-size: 14px; cursor: pointer; }
-    #chat { flex: 1; overflow-y: auto; background: #1a1a1a; padding: 10px; border-radius: 10px; border: 1px solid #333; margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; }
-    .msg { padding: 9px 12px; border-radius: 8px; max-width: 85%; line-height: 1.4; white-space: pre-wrap; font-size: 14px; }
-    .user { background: #2563eb; align-self: flex-end; }
-    .bot { background: #2d2d2d; align-self: flex-start; border: 1px solid #404040; }
-    .input-box { display: flex; gap: 6px; flex-shrink: 0; }
-    input[type="text"] { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #1e1e1e; color: #fff; font-size: 15px; }
-    button#send { background: #4ade80; color: #000; border: none; padding: 0 16px; border-radius: 8px; font-weight: bold; font-size: 16px; }
-  </style>
-</head>
-<body>
+name: Build Offline AI APK
+on: [push, workflow_dispatch]
 
-  <h2>Офлайн-Шпаргалка ИИ</h2>
-  
-  <div class="tabs">
-    <div class="tab active" data-subj="Универсальный">Общий</div>
-    <div class="tab" data-subj="Алгебра и Геометрия">Алгебра/Геометрия</div>
-    <div class="tab" data-subj="Физика и Химия">Физика/Химия</div>
-    <div class="tab" data-subj="Русский язык">Русский</div>
-    <div class="tab" data-subj="История, Биология, География">История/Био/Гео</div>
-    <div class="tab" data-subj="Информатика">Информатика</div>
-  </div>
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-  <div id="status">1. Нажми синюю кнопку. 2. Выбери файл модели (.gguf) из Download:</div>
-  <label class="file-btn">
-    📂 Выбрать файл модели (.gguf) из памяти
-    <input type="file" id="modelFile" accept=".gguf" style="display:none">
-  </label>
+      - name: Setup Node & Java
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
-  <div id="chat"></div>
+      - name: Prepare Web App & Wllama
+        run: |
+          mkdir -p www/wllama/single-thread www/wllama/multi-thread
+          cp index.html www/
+          npm install @wllama/wllama@2.1.2
+          cp -r node_modules/@wllama/wllama/esm/* www/wllama/
+          find node_modules/@wllama/wllama -name "wllama.wasm" | grep "single" | xargs -I {} cp {} www/wllama/single-thread/wllama.wasm
+          find node_modules/@wllama/wllama -name "wllama.wasm" | grep "multi" | xargs -I {} cp {} www/wllama/multi-thread/wllama.wasm
 
-  <div class="input-box">
-    <input type="text" id="prompt" placeholder="Введи вопрос или пример...">
-    <button id="send">➔</button>
-  </div>
+      - name: Build Android APK
+        run: |
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "SchoolAI" "com.school.offlineai" --web-dir=www
+          npx cap add android
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
 
-  <script type="module">
-    import { Wllama } from './wllama/index.js';
-
-    const status = document.getElementById('status');
-    const chat = document.getElementById('chat');
-    let currentSubject = 'Универсальный';
-    let isBusy = false;
-
-    const wllama = new Wllama({
-      'single-thread/wllama.wasm': './wllama/single-thread/wllama.wasm',
-      'multi-thread/wllama.wasm': './wllama/multi-thread/wllama.wasm',
-    });
-
-    document.querySelectorAll('.tab').forEach(tab => {
-      tab.onclick = () => {
-        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
-        currentSubject = tab.dataset.subj;
-      };
-    });
-
-    function addMsg(text, cls) {
-      const div = document.createElement('div');
-      div.className = 'msg ' + cls;
-      div.textContent = text;
-      chat.appendChild(div);
-      chat.scrollTop = chat.scrollHeight;
-      return div;
-    }
-
-    function calcMath(expr) {
-      try {
-        const clean = expr.replace(/,/g, '.').replace(/\^/g, '**').replace(/√\(([^)]+)\)/g, 'Math.sqrt($1)');
-        if (/^[0-9+\-*/().\sMathsqrt]+$/.test(clean)) {
-          return Function('"use strict";return (' + clean + ')')();
-        }
-      } catch (e) {}
-      return null;
-    }
-
-    document.getElementById('modelFile').onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      status.textContent = `⏳ Загружаю ${file.name}...`;
-      try {
-        await wllama.loadModel([file], { n_ctx: 512, n_threads: 4 });
-        status.textContent = '✅ Модель готова! Отвечает быстро и без сети.';
-      } catch (err) {
-        status.textContent = '❌ Ошибка файла: ' + err.message;
-      }
-    };
-
-    document.getElementById('send').onclick = async () => {
-      if (isBusy) return;
-      const input = document.getElementById('prompt');
-      const q = input.value.trim();
-      if (!q) return;
-      input.value = '';
-      addMsg(q, 'user');
-
-      const mathRes = calcMath(q);
-      if (mathRes !== null && !isNaN(mathRes)) {
-        addMsg(`🧮 Ответ: ${mathRes}`, 'bot');
-        return;
-      }
-
-      if (!wllama.isModelLoaded()) {
-        addMsg('⚠️ Сначала выбери скачанный файл .gguf синей кнопкой сверху.', 'bot');
-        return;
-      }
-
-      isBusy = true;
-      const botMsg = addMsg('⏳...', 'bot');
-      const promptText = `<|im_start|>system\nОтвечай максимально кратко и точно по предмету ${currentSubject} на русском языке.<|im_end|>\n<|im_start|>user\n${q}<|im_end|>\n<|im_start|>assistant\n`;
-
-      try {
-        let fullText = '';
-        await wllama.createCompletion(promptText, {
-          nPredict: 120,
-          sampling: { temp: 0.2 },
-          onNewToken: (token, piece, currentText) => {
-            fullText = currentText;
-            botMsg.textContent = fullText.trim();
-            chat.scrollTop = chat.scrollHeight;
-          }
-        });
-      } catch (err) {
-        botMsg.textContent = '❌ Ошибка: ' + err.message;
-      }
-      isBusy = false;
-    };
-  </script>
-</body>
-</html>
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SchoolAI-Debug-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
